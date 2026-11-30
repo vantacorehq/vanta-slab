@@ -105,6 +105,12 @@ pub struct VantaSlab {
     slabs: [Slab; 8],
 }
 
+impl Default for VantaSlab {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl VantaSlab {
     pub const fn new() -> Self {
         Self {
