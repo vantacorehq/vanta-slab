@@ -86,7 +86,7 @@ impl Slab {
                         if index >= self.capacity {
                             return None;
                         }
-                        let base = unsafe { (*self.storage.get()).0.as_mut_ptr() };
+                        let base = unsafe { (*self.storage.get()).0.as_ptr() as *mut u8 };
                         let ptr = unsafe { base.add(index * self.size) };
                         return NonNull::new(ptr);
                     }
@@ -104,7 +104,7 @@ impl Slab {
         if self.state.load(Ordering::Acquire) != 2 || self.size == 0 {
             return false;
         }
-        let base = unsafe { (*self.storage.get()).0.as_mut_ptr() } as usize;
+        let base = unsafe { (*self.storage.get()).0.as_ptr() as *mut u8 } as usize;
         let Some(offset) = (ptr.as_ptr() as usize).checked_sub(base) else {
             return false;
         };
