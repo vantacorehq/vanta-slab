@@ -4,15 +4,15 @@
 
 # vanta-slab
 
-Lock-free slab allocator written in pure Rust.
+Lock-free slab allocator written in pure Rust. Allocation uses atomic bitmaps rather than a pointer stack, avoiding the classic Treiber-stack ABA problem.
 
-Implements fixed-size object pools using atomic free lists.
+Implements fixed-size object pools using atomic allocation bitmaps.
 No external dependencies. Compatible with `no_std`.
 
 ## What it does
 
 - Allocates and frees fixed-size blocks from pre-allocated slabs
-- Uses compare-and-swap on free lists
+- Uses compare-and-swap on per-class availability bitmaps
 - Size classes are 16, 32, 64, 128, 256, 512, 1024, and 2048 bytes
 - Each slab's backing buffer is `1024 * 256` bytes. Classes of 16 through 256 bytes hold 1024 blocks. Larger classes hold fewer, because that buffer cannot fit 1024 objects of those sizes (512-byte class: 512 blocks, 1024-byte class: 256 blocks, 2048-byte class: 128 blocks)
 
