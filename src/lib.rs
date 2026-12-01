@@ -80,10 +80,10 @@ impl Slab {
             let mut available = word.load(Ordering::Relaxed);
             while available != 0 {
                 let bit = available.trailing_zeros() as usize;
-                let claimed = available & !(1u64 << bit);
+                let claimed = available & !(1usize << bit);
                 match word.compare_exchange_weak(available, claimed, Ordering::AcqRel, Ordering::Relaxed) {
                     Ok(_) => {
-                        let index = word_index * 64 + bit;
+                        let index = word_index * BITS_PER_WORD + bit;
                         if index >= self.capacity {
                             return None;
                         }
