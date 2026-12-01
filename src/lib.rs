@@ -8,11 +8,12 @@
 use core::alloc::{GlobalAlloc, Layout};
 use core::cell::UnsafeCell;
 use core::ptr::{self, NonNull};
-use core::sync::atomic::{AtomicU8, AtomicU64, Ordering};
+use core::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
 
 const OBJECTS_PER_SLAB: usize = 1024;
 const STORAGE_BYTES: usize = OBJECTS_PER_SLAB * 256;
-const BITMAP_WORDS: usize = OBJECTS_PER_SLAB / 64;
+const BITS_PER_WORD: usize = usize::BITS as usize;
+const BITMAP_WORDS: usize = (OBJECTS_PER_SLAB + BITS_PER_WORD - 1) / BITS_PER_WORD;
 
 #[repr(C, align(2048))]
 struct AlignedStorage([u8; STORAGE_BYTES]);
@@ -25,7 +26,7 @@ pub struct Slab {
     size: usize,
     capacity: usize,
     state: AtomicU8, // 0 = uninitialized, 1 = initializing, 2 = ready
-    free: [AtomicU64; BITMAP_WORDS],
+    free: [AtomicUsize; BITMAP_WORDS],
     storage: UnsafeCell<AlignedStorage>,
 }
 
@@ -47,7 +48,7 @@ impl Slab {
             size,
             capacity,
             state: AtomicU8::new(0),
-            free: [const { AtomicU64::new(0) }; BITMAP_WORDS],
+            free: [const { AtomicUsize::new(0) }; BITMAP_WORDS],
             storage: UnsafeCell::new(AlignedStorage([0; STORAGE_BYTES])),
         }
     }
@@ -62,8 +63,8 @@ impl Slab {
         }
         let mut remaining = self.capacity;
         for word in &self.free {
-            let count = remaining.min(64);
-            let bits = if count == 64 { u64::MAX } else if count == 0 { 0 } else { (1u64 << count) - 1 };
+            let count = remaining.min(BITS_PER_WORD);
+            let bits = if count == BITS_PER_WORD { usize::MAX } else if count == 0 { 0 } else { (1usize << count) - 1 };
             word.store(bits, Ordering::Relaxed);
             remaining -= count;
         }
@@ -115,8 +116,8 @@ impl Slab {
         if index >= self.capacity {
             return false;
         }
-        let mask = 1u64 << (index % 64);
-        let previous = self.free[index / 64].fetch_or(mask, Ordering::Release);
+        let mask = 1usize << (index % BITS_PER_WORD);
+        let previous = self.free[index / BITS_PER_WORD].fetch_or(mask, Ordering::Release);
         previous & mask == 0
     }
 
