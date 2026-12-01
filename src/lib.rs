@@ -193,7 +193,10 @@ impl VantaSlab {
     /// Write a new VantaSlab to caller-provided aligned memory.
     ///
     /// # Safety
-    /// dst must be writable and aligned for VantaSlab.
+    /// - `dst` must be non-null and aligned for `VantaSlab`.
+    /// - `dst` must point to at least `size_of::<VantaSlab>()` writable bytes.
+    /// - The destination range must be uninitialized or otherwise valid to overwrite.
+    /// - No other thread may access the destination while this function writes it.
     pub unsafe fn write_new(dst: *mut Self) {
         const SIZES: [usize; 8] = [16, 32, 64, 128, 256, 512, 1024, 2048];
         let stride = core::mem::size_of::<Slab>();
