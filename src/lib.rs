@@ -69,6 +69,9 @@ impl Slab {
             .compare_exchange(0, 1, Ordering::AcqRel, Ordering::Acquire)
             .is_err()
         {
+            while self.state.load(Ordering::Acquire) == 1 {
+                core::hint::spin_loop();
+            }
             return;
         }
         let mut remaining = self.capacity;
