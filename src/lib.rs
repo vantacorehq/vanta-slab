@@ -39,7 +39,10 @@ impl Slab {
     pub const fn new(size: usize) -> Self {
         let valid = size >= 16 && size <= 2048 && size.is_multiple_of(16);
         let capacity = if valid {
-            (STORAGE_BYTES / size).min(OBJECTS_PER_SLAB)
+            {
+                let count = STORAGE_BYTES / size;
+                if count < OBJECTS_PER_SLAB { count } else { OBJECTS_PER_SLAB }
+            }
         } else {
             0
         };
