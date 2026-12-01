@@ -40,7 +40,11 @@ impl Slab {
         let valid = size >= 16 && size <= 2048 && size % 16 == 0;
         let capacity = if valid {
             let count = STORAGE_BYTES / size;
-            if count < OBJECTS_PER_SLAB { count } else { OBJECTS_PER_SLAB }
+            if count < OBJECTS_PER_SLAB {
+                count
+            } else {
+                OBJECTS_PER_SLAB
+            }
         } else {
             0
         };
