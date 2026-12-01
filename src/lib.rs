@@ -58,13 +58,23 @@ impl Slab {
     /// Concurrent allocators see no blocks until initialization is fully
     /// published with a Release store.
     pub fn init(&self) {
-        if self.state.compare_exchange(0, 1, Ordering::AcqRel, Ordering::Acquire).is_err() {
+        if self
+            .state
+            .compare_exchange(0, 1, Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
+        {
             return;
         }
         let mut remaining = self.capacity;
         for word in &self.free {
             let count = remaining.min(BITS_PER_WORD);
-            let bits = if count == BITS_PER_WORD { usize::MAX } else if count == 0 { 0 } else { (1usize << count) - 1 };
+            let bits = if count == BITS_PER_WORD {
+                usize::MAX
+            } else if count == 0 {
+                0
+            } else {
+                (1usize << count) - 1
+            };
             word.store(bits, Ordering::Relaxed);
             remaining -= count;
         }
@@ -81,7 +91,12 @@ impl Slab {
             while available != 0 {
                 let bit = available.trailing_zeros() as usize;
                 let claimed = available & !(1usize << bit);
-                match word.compare_exchange_weak(available, claimed, Ordering::AcqRel, Ordering::Relaxed) {
+                match word.compare_exchange_weak(
+                    available,
+                    claimed,
+                    Ordering::AcqRel,
+                    Ordering::Relaxed,
+                ) {
                     Ok(_) => {
                         let index = word_index * BITS_PER_WORD + bit;
                         if index >= self.capacity {
@@ -123,7 +138,10 @@ impl Slab {
 
     pub fn is_empty(&self) -> bool {
         self.state.load(Ordering::Acquire) != 2
-            || self.free.iter().all(|word| word.load(Ordering::Acquire) == 0)
+            || self
+                .free
+                .iter()
+                .all(|word| word.load(Ordering::Acquire) == 0)
     }
 
     pub const fn capacity(&self) -> usize {
@@ -179,14 +197,19 @@ impl VantaSlab {
     /// Allocate a block whose size and alignment fit one of the fixed classes.
     pub fn allocate(&self, layout: Layout) -> Option<NonNull<u8>> {
         let required = layout.size().max(layout.align());
-        self.slabs.iter().find(|slab| slab.size >= required)?.alloc()
+        self.slabs
+            .iter()
+            .find(|slab| slab.size >= required)?
+            .alloc()
     }
 
     /// Release a block previously returned by allocate with this layout.
     /// Returns false if the pointer does not belong to the selected size class.
     pub fn deallocate(&self, ptr: NonNull<u8>, layout: Layout) -> bool {
         let required = layout.size().max(layout.align());
-        self.slabs.iter().find(|slab| slab.size >= required)
+        self.slabs
+            .iter()
+            .find(|slab| slab.size >= required)
             .is_some_and(|slab| slab.dealloc(ptr))
     }
 }
@@ -197,7 +220,10 @@ pub struct VantaGlobal(pub VantaSlab);
 
 unsafe impl GlobalAlloc for VantaGlobal {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        self.0.allocate(layout).map(|ptr| ptr.as_ptr()).unwrap_or(ptr::null_mut())
+        self.0
+            .allocate(layout)
+            .map(|ptr| ptr.as_ptr())
+            .unwrap_or(ptr::null_mut())
     }
 
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
