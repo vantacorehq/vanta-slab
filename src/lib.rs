@@ -13,7 +13,7 @@ use core::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
 const OBJECTS_PER_SLAB: usize = 1024;
 const STORAGE_BYTES: usize = OBJECTS_PER_SLAB * 256;
 const BITS_PER_WORD: usize = usize::BITS as usize;
-const BITMAP_WORDS: usize = (OBJECTS_PER_SLAB + BITS_PER_WORD - 1) / BITS_PER_WORD;
+const BITMAP_WORDS: usize = OBJECTS_PER_SLAB.div_ceil(BITS_PER_WORD);
 
 #[repr(C, align(2048))]
 struct AlignedStorage([u8; STORAGE_BYTES]);
@@ -37,14 +37,9 @@ unsafe impl Sync for Slab {}
 impl Slab {
     /// Create a size class. Valid block sizes are multiples of 16 in 16..=2048.
     pub const fn new(size: usize) -> Self {
-        let valid = size >= 16 && size <= 2048 && size % 16 == 0;
+        let valid = size >= 16 && size <= 2048 && size.is_multiple_of(16);
         let capacity = if valid {
-            let count = STORAGE_BYTES / size;
-            if count < OBJECTS_PER_SLAB {
-                count
-            } else {
-                OBJECTS_PER_SLAB
-            }
+            (STORAGE_BYTES / size).min(OBJECTS_PER_SLAB)
         } else {
             0
         };
