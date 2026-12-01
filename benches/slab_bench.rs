@@ -17,7 +17,9 @@ fn main() {
     let start = Instant::now();
     for _ in 0..iters {
         match slab.allocate(layout) {
-            Some(ptr) => { assert!(slab.deallocate(ptr, layout)); },
+            Some(ptr) => {
+                assert!(slab.deallocate(ptr, layout));
+            }
             None => panic!("slab exhausted"),
         }
     }
