@@ -41,9 +41,77 @@ fn dealloc_then_alloc_reuses_the_block() {
     let first = slab.alloc().unwrap();
     let second = slab.alloc().unwrap();
     assert_ne!(first.as_ptr(), second.as_ptr());
-    slab.dealloc(first);
+    assert!(slab.dealloc(first));
     let reused = slab.alloc().expect("alloc after dealloc");
     assert_eq!(reused.as_ptr(), first.as_ptr());
+}
+
+
+#[test]
+fn double_free_and_foreign_pointer_are_rejected() {
+    let slab = boxed_slab(64);
+    slab.init();
+    let ptr = slab.alloc().unwrap();
+    assert!(slab.dealloc(ptr));
+    assert!(!slab.dealloc(ptr));
+    let mut foreign = 0u8;
+    let foreign = std::ptr::NonNull::from(&mut foreign);
+    assert!(!slab.dealloc(foreign));
+}
+
+#[test]
+fn repeated_init_does_not_republish_allocated_blocks() {
+    let slab = boxed_slab(16);
+    slab.init();
+    let first = slab.alloc().unwrap();
+    slab.init();
+    let mut seen = HashSet::new();
+    seen.insert(first.as_ptr() as usize);
+    while let Some(ptr) = slab.alloc() {
+        assert!(seen.insert(ptr.as_ptr() as usize));
+    }
+    assert_eq!(seen.len(), 1024);
+}
+
+#[test]
+fn high_alignment_layouts_receive_aligned_blocks() {
+    let slab = boxed_vanta();
+    slab.init();
+    let layout = std::alloc::Layout::from_size_align(1, 2048).unwrap();
+    let ptr = slab.allocate(layout).unwrap();
+    assert_eq!((ptr.as_ptr() as usize) % 2048, 0);
+    assert!(slab.deallocate(ptr, layout));
+}
+
+#[test]
+fn concurrent_alloc_free_never_duplicates_live_slots() {
+    let slab = Arc::new(Slab::new(64));
+    slab.init();
+    let active = Arc::new(std::sync::Mutex::new(HashSet::new()));
+    let mut handles = Vec::new();
+    for _ in 0..8 {
+        let slab = Arc::clone(&slab);
+        let active = Arc::clone(&active);
+        handles.push(thread::spawn(move || {
+            for _ in 0..10_000 {
+                let ptr = slab.alloc().expect("free slot");
+                let address = ptr.as_ptr() as usize;
+                {
+                    let mut live = active.lock().unwrap();
+                    assert!(live.insert(address), "same slot allocated twice concurrently");
+                }
+                std::hint::spin_loop();
+                {
+                    let mut live = active.lock().unwrap();
+                    assert!(live.remove(&address));
+                }
+                assert!(slab.dealloc(ptr));
+            }
+        }));
+    }
+    for handle in handles {
+        handle.join().expect("worker thread");
+    }
 }
 
 #[test]
