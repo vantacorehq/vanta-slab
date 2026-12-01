@@ -69,13 +69,13 @@ fn concurrent_init_returns_only_after_the_slab_is_ready() {
         workers.push(thread::spawn(move || {
             barrier.wait();
             slab.init();
-            slab.alloc().expect("init must have published the bitmap")
+            slab.alloc().expect("init must have published the bitmap").as_ptr() as usize
         }));
     }
     let mut addresses = HashSet::new();
     for worker in workers {
         let ptr = worker.join().unwrap();
-        assert!(addresses.insert(ptr.as_ptr() as usize));
+        assert!(addresses.insert(ptr));
     }
 }
 
