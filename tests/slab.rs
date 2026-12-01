@@ -46,7 +46,6 @@ fn dealloc_then_alloc_reuses_the_block() {
     assert_eq!(reused.as_ptr(), first.as_ptr());
 }
 
-
 #[test]
 fn double_free_and_foreign_pointer_are_rejected() {
     let slab = boxed_slab(64);
@@ -98,7 +97,10 @@ fn concurrent_alloc_free_never_duplicates_live_slots() {
                 let address = ptr.as_ptr() as usize;
                 {
                     let mut live = active.lock().unwrap();
-                    assert!(live.insert(address), "same slot allocated twice concurrently");
+                    assert!(
+                        live.insert(address),
+                        "same slot allocated twice concurrently"
+                    );
                 }
                 std::hint::spin_loop();
                 {
