@@ -58,6 +58,28 @@ fn double_free_and_foreign_pointer_are_rejected() {
     assert!(!slab.dealloc(foreign));
 }
 
+
+#[test]
+fn concurrent_init_returns_only_after_the_slab_is_ready() {
+    let slab = Arc::new(Slab::new(64));
+    let barrier = Arc::new(std::sync::Barrier::new(8));
+    let mut workers = Vec::new();
+    for _ in 0..8 {
+        let slab = Arc::clone(&slab);
+        let barrier = Arc::clone(&barrier);
+        workers.push(thread::spawn(move || {
+            barrier.wait();
+            slab.init();
+            slab.alloc().expect("init must have published the bitmap")
+        }));
+    }
+    let mut addresses = HashSet::new();
+    for worker in workers {
+        let ptr = worker.join().unwrap();
+        assert!(addresses.insert(ptr.as_ptr() as usize));
+    }
+}
+
 #[test]
 fn repeated_init_does_not_republish_allocated_blocks() {
     let slab = boxed_slab(16);
