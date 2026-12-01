@@ -1,5 +1,5 @@
-//! Lock-free slab allocator.
-//! Fixed-size object pools, atomic free lists, zero runtime dependencies.
+//! Lock-free fixed-size slab allocator.
+//! Atomic bitmap allocation avoids Treiber-stack ABA; zero runtime dependencies.
 //! no_std compatible.
 
 #![no_std]
@@ -8,96 +8,125 @@
 use core::alloc::{GlobalAlloc, Layout};
 use core::cell::UnsafeCell;
 use core::ptr::{self, NonNull};
-use core::sync::atomic::{AtomicPtr, Ordering};
+use core::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 
 const OBJECTS_PER_SLAB: usize = 1024;
+const STORAGE_BYTES: usize = OBJECTS_PER_SLAB * 256;
+const BITMAP_WORDS: usize = OBJECTS_PER_SLAB / 64;
 
-#[repr(C, align(16))]
-struct FreeNode {
-    next: AtomicPtr<FreeNode>,
-}
+#[repr(C, align(2048))]
+struct AlignedStorage([u8; STORAGE_BYTES]);
 
+/// One size class backed by a fixed 256 KiB region.
+///
+/// Allocation and release use a bounded atomic bitmap. There is no pointer
+/// stack, so the allocator does not have a Treiber-stack ABA hazard.
 pub struct Slab {
     size: usize,
-    free_list: AtomicPtr<FreeNode>,
-    storage: UnsafeCell<[u8; OBJECTS_PER_SLAB * 256]>,
+    capacity: usize,
+    state: AtomicU8, // 0 = uninitialized, 1 = initializing, 2 = ready
+    free: [AtomicU64; BITMAP_WORDS],
+    storage: UnsafeCell<AlignedStorage>,
 }
 
+// Every slot is exclusively claimed by clearing its bitmap bit. The backing
+// bytes are exposed only as raw pointers, and callers own their allocated slot.
 unsafe impl Sync for Slab {}
 
 impl Slab {
+    /// Create a size class. Valid block sizes are multiples of 16 in 16..=2048.
     pub const fn new(size: usize) -> Self {
+        let valid = size >= 16 && size <= 2048 && size % 16 == 0;
+        let capacity = if valid {
+            let count = STORAGE_BYTES / size;
+            if count < OBJECTS_PER_SLAB { count } else { OBJECTS_PER_SLAB }
+        } else {
+            0
+        };
         Self {
             size,
-            free_list: AtomicPtr::new(ptr::null_mut()),
-            storage: UnsafeCell::new([0; OBJECTS_PER_SLAB * 256]),
+            capacity,
+            state: AtomicU8::new(0),
+            free: [const { AtomicU64::new(0) }; BITMAP_WORDS],
+            storage: UnsafeCell::new(AlignedStorage([0; STORAGE_BYTES])),
         }
     }
 
-    /// Initialize free list. Call once from a single thread before concurrent use.
+    /// Initialize the free bitmap once. Repeated calls are harmless.
+    ///
+    /// Concurrent allocators see no blocks until initialization is fully
+    /// published with a Release store.
     pub fn init(&self) {
-        let storage = unsafe { &mut *self.storage.get() };
-        let mut prev: *mut FreeNode = ptr::null_mut();
-
-        let node_align = core::mem::align_of::<FreeNode>();
-        let step = self
-            .size
-            .max(core::mem::size_of::<FreeNode>())
-            .next_multiple_of(node_align);
-
-        for i in (0..OBJECTS_PER_SLAB).rev() {
-            let offset = i * step;
-            // High indexes do not fit in larger size classes. Skip them;
-            // smaller indexes still fit in the 1024 * 256 byte buffer.
-            if offset + step > storage.len() {
-                continue;
-            }
-            let node_ptr = unsafe { storage.as_mut_ptr().add(offset) as *mut FreeNode };
-            unsafe {
-                (*node_ptr).next = AtomicPtr::new(prev);
-            }
-            prev = node_ptr;
+        if self.state.compare_exchange(0, 1, Ordering::AcqRel, Ordering::Acquire).is_err() {
+            return;
         }
-
-        self.free_list.store(prev, Ordering::Release);
+        let mut remaining = self.capacity;
+        for word in &self.free {
+            let count = remaining.min(64);
+            let bits = if count == 64 { u64::MAX } else if count == 0 { 0 } else { (1u64 << count) - 1 };
+            word.store(bits, Ordering::Relaxed);
+            remaining -= count;
+        }
+        self.state.store(2, Ordering::Release);
     }
 
+    /// Allocate one block from this size class.
     pub fn alloc(&self) -> Option<NonNull<u8>> {
-        loop {
-            let head = self.free_list.load(Ordering::Acquire);
-            if head.is_null() {
-                return None;
-            }
-            let next = unsafe { (*head).next.load(Ordering::Acquire) };
-            if self
-                .free_list
-                .compare_exchange(head, next, Ordering::AcqRel, Ordering::Acquire)
-                .is_ok()
-            {
-                return Some(unsafe { NonNull::new_unchecked(head as *mut u8) });
+        if self.state.load(Ordering::Acquire) != 2 || self.capacity == 0 {
+            return None;
+        }
+        for (word_index, word) in self.free.iter().enumerate() {
+            let mut available = word.load(Ordering::Relaxed);
+            while available != 0 {
+                let bit = available.trailing_zeros() as usize;
+                let claimed = available & !(1u64 << bit);
+                match word.compare_exchange_weak(available, claimed, Ordering::AcqRel, Ordering::Relaxed) {
+                    Ok(_) => {
+                        let index = word_index * 64 + bit;
+                        if index >= self.capacity {
+                            return None;
+                        }
+                        let base = unsafe { (*self.storage.get()).0.as_mut_ptr() };
+                        let ptr = unsafe { base.add(index * self.size) };
+                        return NonNull::new(ptr);
+                    }
+                    Err(actual) => available = actual,
+                }
             }
         }
+        None
     }
 
-    pub fn dealloc(&self, ptr: NonNull<u8>) {
-        let node = ptr.as_ptr() as *mut FreeNode;
-        loop {
-            let head = self.free_list.load(Ordering::Acquire);
-            unsafe {
-                (*node).next.store(head, Ordering::Release);
-            }
-            if self
-                .free_list
-                .compare_exchange(head, node, Ordering::AcqRel, Ordering::Acquire)
-                .is_ok()
-            {
-                return;
-            }
+    /// Return a block to this slab. Returns false for foreign, misaligned, or
+    /// already-free pointers. The caller must not use a successfully released
+    /// block again until it is allocated again.
+    pub fn dealloc(&self, ptr: NonNull<u8>) -> bool {
+        if self.state.load(Ordering::Acquire) != 2 || self.size == 0 {
+            return false;
         }
+        let base = unsafe { (*self.storage.get()).0.as_mut_ptr() } as usize;
+        let Some(offset) = (ptr.as_ptr() as usize).checked_sub(base) else {
+            return false;
+        };
+        if offset % self.size != 0 {
+            return false;
+        }
+        let index = offset / self.size;
+        if index >= self.capacity {
+            return false;
+        }
+        let mask = 1u64 << (index % 64);
+        let previous = self.free[index / 64].fetch_or(mask, Ordering::Release);
+        previous & mask == 0
     }
 
     pub fn is_empty(&self) -> bool {
-        self.free_list.load(Ordering::Acquire).is_null()
+        self.state.load(Ordering::Acquire) != 2
+            || self.free.iter().all(|word| word.load(Ordering::Acquire) == 0)
+    }
+
+    pub const fn capacity(&self) -> usize {
+        self.capacity
     }
 }
 
@@ -133,58 +162,46 @@ impl VantaSlab {
         }
     }
 
-    /// Write `VantaSlab::new()` to `dst` one size class at a time.
-    ///
-    /// `VantaSlab` is about 2MB. Building it as a stack temporary overflows
-    /// the default thread stack. Callers heap-allocate `dst` first.
+    /// Write a new VantaSlab to caller-provided aligned memory.
     ///
     /// # Safety
-    ///
-    /// `dst` must be writable and aligned for `VantaSlab`.
+    /// dst must be writable and aligned for VantaSlab.
     pub unsafe fn write_new(dst: *mut Self) {
         const SIZES: [usize; 8] = [16, 32, 64, 128, 256, 512, 1024, 2048];
         let stride = core::mem::size_of::<Slab>();
-        for (i, size) in SIZES.into_iter().enumerate() {
-            let slot = unsafe { (dst as *mut u8).add(i * stride) as *mut Slab };
+        for (index, size) in SIZES.into_iter().enumerate() {
+            let slot = unsafe { (dst as *mut u8).add(index * stride) as *mut Slab };
             unsafe { core::ptr::write(slot, Slab::new(size)) };
         }
     }
 
+    /// Allocate a block whose size and alignment fit one of the fixed classes.
     pub fn allocate(&self, layout: Layout) -> Option<NonNull<u8>> {
-        let size = layout.size().max(layout.align());
-        for slab in &self.slabs {
-            if slab.size >= size {
-                return slab.alloc();
-            }
-        }
-        None
+        let required = layout.size().max(layout.align());
+        self.slabs.iter().find(|slab| slab.size >= required)?.alloc()
     }
 
-    pub fn deallocate(&self, ptr: NonNull<u8>, layout: Layout) {
-        let size = layout.size().max(layout.align());
-        for slab in &self.slabs {
-            if slab.size >= size {
-                slab.dealloc(ptr);
-                return;
-            }
-        }
+    /// Release a block previously returned by allocate with this layout.
+    /// Returns false if the pointer does not belong to the selected size class.
+    pub fn deallocate(&self, ptr: NonNull<u8>, layout: Layout) -> bool {
+        let required = layout.size().max(layout.align());
+        self.slabs.iter().find(|slab| slab.size >= required)
+            .is_some_and(|slab| slab.dealloc(ptr))
     }
 }
 
-/// Optional GlobalAlloc wrapper.
+/// Optional GlobalAlloc wrapper. Exhaustion is reported as null; it never
+/// silently falls back to another allocator.
 pub struct VantaGlobal(pub VantaSlab);
 
 unsafe impl GlobalAlloc for VantaGlobal {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        self.0
-            .allocate(layout)
-            .map(|p| p.as_ptr())
-            .unwrap_or(ptr::null_mut())
+        self.0.allocate(layout).map(|ptr| ptr.as_ptr()).unwrap_or(ptr::null_mut())
     }
 
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        if let Some(p) = NonNull::new(ptr) {
-            self.0.deallocate(p, layout);
+        if let Some(ptr) = NonNull::new(ptr) {
+            let _ = self.0.deallocate(ptr, layout);
         }
     }
 }
