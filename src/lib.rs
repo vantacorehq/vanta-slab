@@ -248,7 +248,6 @@ unsafe impl GlobalAlloc for VantaGlobal {
     }
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
