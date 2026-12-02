@@ -23,11 +23,17 @@ fn boxed_vanta() -> Box<VantaSlab> {
 fn init_then_alloc_returns_non_null() {
     let slab = boxed_slab(32);
     slab.init();
-    assert!(slab.is_empty(), "an initialized slab starts with every block free");
+    assert!(
+        slab.is_empty(),
+        "an initialized slab starts with every block free"
+    );
     assert!(!slab.is_full(), "an initialized slab has available blocks");
     let ptr = slab.alloc().expect("alloc after init");
     assert_ne!(ptr.as_ptr() as usize, 0);
-    assert!(!slab.is_empty(), "an allocated block makes the slab non-empty");
+    assert!(
+        !slab.is_empty(),
+        "an allocated block makes the slab non-empty"
+    );
 
     let multi = boxed_vanta();
     multi.init();
