@@ -148,9 +148,22 @@ impl Slab {
         previous & mask == 0
     }
 
+    /// Whether every block is currently free. This is a concurrent snapshot.
     pub fn is_empty(&self) -> bool {
-        self.state.load(Ordering::Acquire) != 2
-            || self
+        if self.state.load(Ordering::Acquire) != 2 {
+            return true;
+        }
+        self.free
+            .iter()
+            .map(|word| word.load(Ordering::Acquire).count_ones() as usize)
+            .sum::<usize>()
+            == self.capacity
+    }
+
+    /// Whether no free blocks remain. This is a concurrent snapshot.
+    pub fn is_full(&self) -> bool {
+        self.state.load(Ordering::Acquire) == 2
+            && self
                 .free
                 .iter()
                 .all(|word| word.load(Ordering::Acquire) == 0)
