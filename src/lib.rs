@@ -64,6 +64,9 @@ impl Slab {
     /// Concurrent allocators see no blocks until initialization is fully
     /// published with a Release store.
     pub fn init(&self) {
+        if self.state.load(Ordering::Acquire) == 2 {
+            return;
+        }
         if self
             .state
             .compare_exchange(0, 1, Ordering::AcqRel, Ordering::Acquire)
