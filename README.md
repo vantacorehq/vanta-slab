@@ -37,6 +37,23 @@ if let Some(ptr) = slab.allocate(layout) {
 }
 ```
 
+## Global allocator integration
+
+The optional GlobalAlloc adapter initializes the size classes on its first
+allocation, so it can be installed before main without a separate init call.
+The allocator reserves about 2 MiB of static storage and returns null when its
+fixed classes are exhausted; it does not silently fall back to the system heap.
+
+```rust
+use vanta_slab::{VantaGlobal, VantaSlab};
+
+#[global_allocator]
+static ALLOCATOR: VantaGlobal = VantaGlobal(VantaSlab::new());
+```
+
+The backing slab should live in static storage. Avoid constructing VantaSlab as
+a large stack local.
+
 ## Test
 
 ```bash
