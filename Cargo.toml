@@ -1,6 +1,6 @@
 [package]
 name = "vanta-slab"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 description = "Zero-dependency lock-free slab allocator in pure Rust. Deterministic fixed-size object pools with atomic bitmap allocation."
 license = "MIT"
