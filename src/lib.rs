@@ -232,6 +232,9 @@ pub struct VantaGlobal(pub VantaSlab);
 
 unsafe impl GlobalAlloc for VantaGlobal {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        // GlobalAlloc may be called before application code reaches main().
+        // Initialize without allocating so the first allocation is usable.
+        self.0.init();
         self.0
             .allocate(layout)
             .map(|ptr| ptr.as_ptr())
@@ -242,5 +245,32 @@ unsafe impl GlobalAlloc for VantaGlobal {
         if let Some(ptr) = NonNull::new(ptr) {
             let _ = self.0.deallocate(ptr, layout);
         }
+    }
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    static GLOBAL: VantaGlobal = VantaGlobal(VantaSlab::new());
+
+    #[test]
+    fn global_allocator_initializes_before_first_allocation() {
+        let layout = Layout::from_size_align(48, 16).unwrap();
+        let ptr = unsafe { GlobalAlloc::alloc(&GLOBAL, layout) };
+        assert!(!ptr.is_null());
+        assert_eq!((ptr as usize) % layout.align(), 0);
+        unsafe { GlobalAlloc::dealloc(&GLOBAL, ptr, layout) };
+    }
+
+    #[test]
+    fn size_class_selection_preserves_large_alignment() {
+        let slab = VantaSlab::new();
+        slab.init();
+        let layout = Layout::from_size_align(24, 256).unwrap();
+        let ptr = slab.allocate(layout).expect("256-byte class allocation");
+        assert_eq!((ptr.as_ptr() as usize) % 256, 0);
+        assert!(slab.deallocate(ptr, layout));
     }
 }
