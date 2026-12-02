@@ -267,7 +267,10 @@ mod tests {
     fn size_class_selection_preserves_large_alignment() {
         GLOBAL.0.init();
         let layout = Layout::from_size_align(24, 256).unwrap();
-        let ptr = GLOBAL.0.allocate(layout).expect("256-byte class allocation");
+        let ptr = GLOBAL
+            .0
+            .allocate(layout)
+            .expect("256-byte class allocation");
         assert_eq!((ptr.as_ptr() as usize) % 256, 0);
         assert!(GLOBAL.0.deallocate(ptr, layout));
     }
