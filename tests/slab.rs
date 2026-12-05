@@ -214,3 +214,30 @@ fn two_threads_do_not_receive_the_same_pointer() {
         "racing allocs returned a duplicate pointer"
     );
 }
+
+#[test]
+fn exhausted_size_class_falls_back_and_deallocates_from_owner() {
+    let slab = boxed_vanta();
+    slab.init();
+    let layout = std::alloc::Layout::from_size_align(16, 16).unwrap();
+
+    let mut pointers = Vec::with_capacity(1025);
+    let mut unique = HashSet::new();
+    for _ in 0..1025 {
+        let ptr = slab.allocate(layout).expect("larger class fallback");
+        assert_eq!((ptr.as_ptr() as usize) % layout.align(), 0);
+        assert!(unique.insert(ptr.as_ptr() as usize), "duplicate live slot");
+        pointers.push(ptr);
+    }
+
+    for ptr in pointers {
+        assert!(
+            slab.deallocate(ptr, layout),
+            "must release from owning class"
+        );
+    }
+    assert!(
+        slab.allocate(layout).is_some(),
+        "freed slots must be reusable"
+    );
+}
