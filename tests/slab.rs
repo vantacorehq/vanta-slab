@@ -215,7 +215,6 @@ fn two_threads_do_not_receive_the_same_pointer() {
     );
 }
 
-
 #[test]
 fn exhausted_size_class_falls_back_and_deallocates_from_owner() {
     let slab = boxed_vanta();
@@ -232,7 +231,13 @@ fn exhausted_size_class_falls_back_and_deallocates_from_owner() {
     }
 
     for ptr in pointers {
-        assert!(slab.deallocate(ptr, layout), "must release from owning class");
+        assert!(
+            slab.deallocate(ptr, layout),
+            "must release from owning class"
+        );
     }
-    assert!(slab.allocate(layout).is_some(), "freed slots must be reusable");
+    assert!(
+        slab.allocate(layout).is_some(),
+        "freed slots must be reusable"
+    );
 }
