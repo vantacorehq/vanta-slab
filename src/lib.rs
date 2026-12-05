@@ -223,22 +223,23 @@ impl VantaSlab {
     }
 
     /// Allocate a block whose size and alignment fit one of the fixed classes.
+    ///
+    /// If the smallest fitting class is exhausted, allocation continues through
+    /// larger fitting classes instead of failing prematurely.
     pub fn allocate(&self, layout: Layout) -> Option<NonNull<u8>> {
         let required = layout.size().max(layout.align());
         self.slabs
             .iter()
-            .find(|slab| slab.size >= required)?
-            .alloc()
+            .filter(|slab| slab.size >= required)
+            .find_map(Slab::alloc)
     }
 
     /// Release a block previously returned by allocate with this layout.
-    /// Returns false if the pointer does not belong to the selected size class.
-    pub fn deallocate(&self, ptr: NonNull<u8>, layout: Layout) -> bool {
-        let required = layout.size().max(layout.align());
-        self.slabs
-            .iter()
-            .find(|slab| slab.size >= required)
-            .is_some_and(|slab| slab.dealloc(ptr))
+    ///
+    /// The pointer is located by its owning slab rather than by the smallest
+    /// fitting class, because allocation may have fallen back to a larger class.
+    pub fn deallocate(&self, ptr: NonNull<u8>, _layout: Layout) -> bool {
+        self.slabs.iter().any(|slab| slab.dealloc(ptr))
     }
 }
 
